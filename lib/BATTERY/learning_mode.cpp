@@ -23,14 +23,14 @@ LearningMode::LearningMode() {
     ledState = false;
     lastLedToggle = 0;
     lastAutoCalibrationTime = 0;
-    autoCalibrationInterval = 1800000;  // 默认60秒（1分钟），可通过setAutoCalibrationInterval修改
+    autoCalibrationInterval = 86400000UL;  // 默认24小时（1天），可通过setAutoCalibrationInterval修改
 }
 
 void LearningMode::begin() {
     loadCalibration();
     lastAutoCalibrationTime = millis();  // 初始化时记录当前时间，避免立即触发自动校准
     Serial.println("[LEARN] 学习模式模块初始化");
-    Serial.printf("[LEARN] 自动校准间隔: %lu秒\n", autoCalibrationInterval / 1000);
+    Serial.printf("[LEARN] 自动校准间隔: %lu小时\n", (unsigned long)(autoCalibrationInterval / 3600000));
 }
 
 void LearningMode::update() {
@@ -131,7 +131,7 @@ void LearningMode::startAuto() {
 
 void LearningMode::setAutoCalibrationInterval(unsigned long intervalMs) {
     autoCalibrationInterval = intervalMs;
-    Serial.printf("[LEARN] 自动校准间隔已设置为: %lu秒\n", intervalMs / 1000);
+    Serial.printf("[LEARN] 自动校准间隔已设置为: %lu小时\n", (unsigned long)(intervalMs / 3600000));
 }
 
 void LearningMode::checkAndStartAutoCalibration() {
@@ -148,7 +148,7 @@ void LearningMode::checkAndStartAutoCalibration() {
         
         startAuto();
         lastAutoCalibrationTime = millis();  // 更新自动校准时间戳
-        Serial.printf("[LEARN] 自动校准已启动（间隔%lu秒）\n", autoCalibrationInterval / 1000);
+        Serial.printf("[LEARN] 自动校准已启动（间隔%lu小时）\n", (unsigned long)(autoCalibrationInterval / 3600000));
     }
 }
 

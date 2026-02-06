@@ -47,7 +47,8 @@ void showBatteryLevel();
 void handleBattery();
 void enterSleepMode(); // 进入休眠模式
 void wakeUp(); // 唤醒系统
-
+void initLedStripPower();   // 初始化灯带电源控制引脚（GPIO6）
+void setLedStripPower(bool on); // 灯带电源通断：true=接通，false=关断
 
 #endif
 // batcheck.h

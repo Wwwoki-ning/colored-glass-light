@@ -2,7 +2,7 @@
 
 // 原有硬件配置保持不变
 #define BUTTON_PIN1       10
-#define BUTTON_PIN2       6
+#define BUTTON_PIN2       5
 #define LONG_PRESS_MS     2000
 #define DEBOUNCE_MS       50
 #define DOUBLE_CLICK_MS   300  // 双击最大间隔时间

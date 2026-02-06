@@ -139,6 +139,7 @@ void setupBluetooth() {
     if (s_bleEnabled) {
         return;
     }
+    esp_task_wdt_reset();
 
     // 生成设备SN（从MAC地址）
     deviceSN = generateDeviceSN();
@@ -147,8 +148,9 @@ void setupBluetooth() {
     Serial.printf("[BLE] 设备SN: %s\n", deviceSN.c_str());
     Serial.printf("[BLE] 设备名称: %s\n", deviceName.c_str());
     
-    // 初始化蓝牙设备（使用带后缀的设备名称）
+    // 初始化蓝牙设备（使用带后缀的设备名称）；init 可能耗时，先喂狗
     BLEDevice::init(deviceName.c_str());
+    esp_task_wdt_reset();
     
     pServer = BLEDevice::createServer();
     static MyServerCallbacks s_serverCallbacks;
@@ -208,6 +210,7 @@ void setupBluetooth() {
     pAdvertising->setAdvertisementData(advertisementData);
     
     BLEDevice::startAdvertising();
+    esp_task_wdt_reset();
     s_bleEnabled = true;
     s_bleAdvertising = true;
     Serial.printf("[BLE] 蓝牙已启动并开始广播，设备名称: %s\n", deviceName.c_str());
@@ -242,6 +245,7 @@ static void bleStartAdvertising() {
     BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
     if (pAdvertising != nullptr) {
         pAdvertising->start();
+        esp_task_wdt_reset();
         s_bleAdvertising = true;
         Serial.println("[BLE] 开始广播（按需窗口）");
     }
@@ -257,6 +261,7 @@ static void bleStopAdvertising() {
 }
 
 void bluetoothStartPairingWindow(uint32_t windowMs) {
+    esp_task_wdt_reset();
     // 电压太低时拒绝开启广播，避免开启BLE导致掉压/复位
     float v = readBatteryVoltage();
     if (v > 0 && v < 3200.0f) {
@@ -265,39 +270,42 @@ void bluetoothStartPairingWindow(uint32_t windowMs) {
     }
 
     if (!s_bleEnabled) {
+        // 仅首次或上电后第一次开广播时 init；断开后再次开广播不再 init，避免 deinit→init 卡死
+        delay(80);
+        esp_task_wdt_reset();
+        esp_task_wdt_delete(NULL);
         setupBluetooth();
+        esp_task_wdt_add(NULL);
     }
+    esp_task_wdt_reset();
 
     s_pairingWindowEndMs = millis() + windowMs;
     bleStartAdvertising();
+    esp_task_wdt_reset();
     Serial.printf("[BLE] 已开启广播窗口：%lums\n", (unsigned long)windowMs);
 }
 
 void bluetoothStop() {
     if (!s_bleEnabled) return;
 
-    // 尽量先断开连接（若有）
-    if (pServer != nullptr) {
+    // 仅当仍认为已连接时才主动 disconnect，避免手机已断开后再次 disconnect 导致 BT_APPL: Unknown connection ID
+    if (pServer != nullptr && isBluetoothConnected) {
         int connId = pServer->getConnId();
         if (connId >= 0) {
             pServer->disconnect(connId);
+            esp_task_wdt_reset();
         }
     }
+    isBluetoothConnected = false;
 
     bleStopAdvertising();
-
-    // 释放BLE资源，降低待机功耗
-    BLEDevice::deinit(true);
-
-    pTxCharacteristic = nullptr;
-    pServer = nullptr;
-    isBluetoothConnected = false;
-    s_bleEnabled = false;
     s_bleAdvertising = false;
     s_pairingWindowEndMs = 0;
     s_disableRequested = false;
 
-    Serial.println("[BLE] 已关闭BLE（省电）");
+    // 不断开 BLE 栈：deinit 后再次 init 会卡死，无法二次连接。只停广播，再次双击时仅 startAdvertising 即可。
+    // 代价：断开后电流仍约 0.3（BLE 控制器未关），若需省电可关机后再开。
+    Serial.println("[BLE] 已停止广播（再次双击可重新开启连接窗口）");
 }
 
 void bluetoothUpdate() {
@@ -323,6 +331,8 @@ void bluetoothUpdate() {
 
 // 命令处理互斥标志（防止命令处理冲突）
 static bool isProcessingCommand = false;
+static uint32_t s_processingStartMs = 0;
+const uint32_t COMMAND_PROCESS_TIMEOUT_MS = 2000; // 单条命令处理超时，超时则强制释放
 
 void handleBluetoothCommand() {
     // BLE未启用时直接返回（省电/避免误用）
@@ -332,15 +342,34 @@ void handleBluetoothCommand() {
     // 喂看门狗
     esp_task_wdt_reset();
     
-    // 如果正在处理命令，跳过本次处理（防止命令冲突）
+    // 若标志被占用过久（异常未释放），强制释放以免后续命令永远被跳过
     if (isProcessingCommand) {
-        Serial.println("[BLE] 警告：上一个命令正在处理，跳过本次命令");
-        newCommandReceived = false;
-        rxValue = "";
-        return;
+        uint32_t now = millis();
+        if ((now - s_processingStartMs) >= COMMAND_PROCESS_TIMEOUT_MS) {
+            Serial.println("[BLE] 命令处理超时，强制释放");
+            isProcessingCommand = false;
+        } else {
+            Serial.println("[BLE] 警告：上一个命令正在处理，跳过本次命令（保留当前命令下次处理）");
+            // 不清空 newCommandReceived/rxValue，保留当前命令，下一轮再处理
+            return;
+        }
     }
     
     isProcessingCommand = true;
+    s_processingStartMs = millis();
+    
+    // 立即复制并消费当前命令，避免处理过程中回调写入新命令被覆盖
+    String cmdStr = String(rxValue.c_str());
+    newCommandReceived = false;
+    rxValue = "";
+    
+    cmdStr.trim(); // 去除前后空格
+    cmdStr.toUpperCase(); // 转换为大写
+    
+    if (cmdStr.length() == 0) {
+        isProcessingCommand = false;
+        return;
+    }
     
     // 指令格式说明：
     // P:模式号 - 切换动画模式 (0-4)
@@ -352,16 +381,6 @@ void handleBluetoothCommand() {
     // STATUS - 查询完整状态
     // B:亮度值 - 设置亮度 (0-255)
     
-    String cmdStr = String(rxValue.c_str());
-    cmdStr.trim(); // 去除前后空格
-    cmdStr.toUpperCase(); // 转换为大写
-    
-    if (cmdStr.length() == 0) {
-        newCommandReceived = false;
-        rxValue = "";
-        return;
-    }
-    
     char cmd = cmdStr[0];
     String valueStr = "";
     if (cmdStr.length() > 2 && cmdStr[1] == ':') {
@@ -369,6 +388,16 @@ void handleBluetoothCommand() {
     }
     
     switch(cmd) {
+        case 'S': // 关机 SysOff（小程序色盘中心“关闭灯光”下发）
+            if (cmdStr == "S" || cmdStr.startsWith("SYSOFF")) {
+                g_systemState = SYS_OFF;
+                sendStatusToPhone("OK:SLEEP");
+                Serial.println("[BLE] 收到关机命令，进入休眠");
+            } else {
+                sendStatusToPhone("ERROR:未知命令");
+            }
+            break;
+
         case 'P': // 切换动画模式 Pattern
             {
                 int value = valueStr.toInt();
@@ -524,7 +553,7 @@ void handleBluetoothCommand() {
                     Serial.println("[BLE] 返回完整状态");
                 }
             } else {
-                Serial.printf("[BLE] 未知命令: %s\n", rxValue.c_str());
+                Serial.printf("[BLE] 未知命令: %s\n", cmdStr.c_str());
                 sendStatusToPhone("ERROR:未知命令");
             }
             break;

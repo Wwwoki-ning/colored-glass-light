@@ -14,7 +14,8 @@
 #define DIM_VOLTAGE_2 3200 // 3.2V - 更强限亮阈值
 #define MAX_VOLTAGE 4200 // 4.2V - 电池最高电压（满电）
 #define BATTERY_PIN 3 // 电池电压采集引脚
-
+#define KEY2_WAKE_PIN 5       // 按键2引脚，用于休眠唤醒
+#define LED_STRIP_POWER_PIN 6 // 灯带电源控制：高电平接通，低电平关断
 
 // 全局变量
 bool isSleeping = false;
@@ -341,9 +342,21 @@ void handleBattery() {
     // 低电压保护仅通过进入休眠模式来实现，不影响显示效果
 }
 
+// 初始化灯带电源控制引脚（GPIO6，默认关断）
+void initLedStripPower() {
+    pinMode(LED_STRIP_POWER_PIN, OUTPUT);
+    digitalWrite(LED_STRIP_POWER_PIN, LOW);
+}
+
+// 灯带电源通断：true=接通，false=关断
+void setLedStripPower(bool on) {
+    digitalWrite(LED_STRIP_POWER_PIN, on ? HIGH : LOW);
+}
+
 // 进入休眠模式
 void enterSleepMode() {
     Serial.println("准备进入低功耗休眠模式...");
+    setLedStripPower(false); // 关断灯带电源（GPIO6 低电平）
 
     // 若当前处于低电压保护，禁止做“渐变熄灯”（渐变过程也会反复show，可能进一步掉压）
     // 直接快速关灯，尽量减少瞬时电流与掉压复位。
@@ -390,17 +403,14 @@ void enterSleepMode() {
     // 注意：这些操作在Arduino框架中可能不需要，因为WiFi/蓝牙未启用时不会消耗功耗
     // 但明确关闭可以确保没有后台进程运行
     
-    // 5. 确保按键2已释放，避免进入休眠后立即唤醒
-    // 如果按键2被按下，等待释放（最多等待500ms）
+    // 5. 确保按键2已释放，避免进入休眠后立即唤醒（按键2在 GPIO5）
     unsigned long waitStart = millis();
-    while (digitalRead(6) == LOW && (millis() - waitStart < 500)) {
+    while (digitalRead(KEY2_WAKE_PIN) == LOW && (millis() - waitStart < 500)) {
         delay(10);
     }
     
-    // 6. 配置按键2（GPIO 6）作为唤醒源
-    // 按键使用INPUT_PULLUP，按下时为LOW，所以配置为低电平唤醒
-    // ESP32-C3 使用 gpio_wakeup_enable 和 esp_sleep_enable_gpio_wakeup
-    gpio_wakeup_enable(GPIO_NUM_6, GPIO_INTR_LOW_LEVEL); // 低电平触发唤醒
+    // 6. 配置按键2（GPIO 5）作为唤醒源
+    gpio_wakeup_enable((gpio_num_t)KEY2_WAKE_PIN, GPIO_INTR_LOW_LEVEL); // 低电平触发唤醒
     esp_sleep_enable_gpio_wakeup(); // 启用GPIO唤醒功能
     
     // 7. 标记休眠状态
@@ -443,9 +453,9 @@ void enterSleepMode() {
             pinMode(2, OUTPUT);
             digitalWrite(2, LOW);
 
-            // 等待按键释放，避免立即再次唤醒
+            // 等待按键释放，避免立即再次唤醒（按键2在 GPIO5）
             unsigned long ws = millis();
-            while (digitalRead(6) == LOW && (millis() - ws < 800)) {
+            while (digitalRead(KEY2_WAKE_PIN) == LOW && (millis() - ws < 800)) {
                 delay(10);
             }
 
@@ -463,18 +473,17 @@ void enterSleepMode() {
     // 8. 检查唤醒原因
     esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
     if (wakeup_reason == ESP_SLEEP_WAKEUP_GPIO) {
-        Serial.println("唤醒原因：按键2（GPIO 6）");
-        // 可以进一步检查是哪个GPIO触发的唤醒
+        Serial.println("唤醒原因：按键2（GPIO 5）");
         uint64_t gpio_mask = esp_sleep_get_gpio_wakeup_status();
-        if (gpio_mask & (1ULL << GPIO_NUM_6)) {
-            Serial.println("确认：GPIO 6 触发了唤醒");
+        if (gpio_mask & (1ULL << KEY2_WAKE_PIN)) {
+            Serial.println("确认：GPIO 5 触发了唤醒");
         }
     } else {
         Serial.printf("唤醒原因：其他（%d）\n", wakeup_reason);
     }
     
     // 9. 禁用GPIO唤醒功能，避免与正常按键中断冲突
-    gpio_wakeup_disable(GPIO_NUM_6);
+    gpio_wakeup_disable((gpio_num_t)KEY2_WAKE_PIN);
     
     // 10. 重新初始化按键2的GPIO和中断（关键步骤）
     // 休眠后GPIO配置可能被改变，导致按键无法工作
@@ -492,6 +501,7 @@ void enterSleepMode() {
 // 唤醒系统
 void wakeUp() {
     isSleeping = false;
+    setLedStripPower(true); // 接通灯带电源（GPIO6 高电平）
     Serial.println("系统唤醒");
 }
 

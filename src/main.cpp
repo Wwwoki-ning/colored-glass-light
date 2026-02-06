@@ -82,6 +82,7 @@ setupBatteryADC();//电池检测初始化
 
 // 初始化按键（保证后续能进入休眠/唤醒）
 buttonInit();//按键初始化
+initLedStripPower(); // 灯带电源控制（GPIO6，默认关断）
 
 // 初始化灯带，但立即压低亮度，避免上电瞬时大电流
 setupBorder();//灯带初始化
@@ -110,6 +111,11 @@ if (forceSafeBoot || lowBoot) {
 } else {
     // 电压正常：恢复默认亮度（border.cpp里默认80）
     FastLED.setBrightness(80);
+}
+
+// 仅正常状态下接通灯带电源（GPIO6）；SYS_OFF 或安全启动时保持关断，由唤醒或用户操作后再接通
+if (g_systemState == SYS_NORMAL) {
+    setLedStripPower(true);
 }
 
 // 只有在非安全启动时才启动BLE（BLE广播/连接也会带来瞬时电流）
@@ -192,14 +198,14 @@ void loop() {
             // 检查唤醒原因，如果是按键2唤醒，切换到正常模式
             // 同时检查按键2是否已释放（避免误触发）
             if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
-                // 等待按键释放，确保是长按唤醒而不是误触发
+                // 等待按键释放，确保是长按唤醒而不是误触发（按键2在 GPIO5）
                 unsigned long waitStart = millis();
-                while (digitalRead(6) == LOW && (millis() - waitStart < 2000)) {
+                while (digitalRead(5) == LOW && (millis() - waitStart < 2000)) {
                     delay(10);
                 }
                 
                 // 如果按键已释放，切换到正常模式
-                if (digitalRead(6) == HIGH) {
+                if (digitalRead(5) == HIGH) {
                     wakeUp();
                     g_systemState = SYS_NORMAL; // 切换到正常模式
                     Serial.println("系统开启");
@@ -211,7 +217,7 @@ void loop() {
         case SYS_NORMAL:////////////////////////////////////////////////////
         
         // === 优先处理学习模式取消 ===
-        // 在正常模式下，双击按键2可以取消学习模式
+        // 在正常模式下，双击按键2可以取消学习模式（电压校准期间也可取消）
         if (btnEvent == EV_DOUBLE_CLICK2) {
             if (learningMode.isActive()) {
                 learningMode.cancel();
@@ -220,15 +226,8 @@ void loop() {
             // 无论是否在学习模式，都继续处理其他逻辑
         }
         
-        // 如果正在学习模式，限制其他按键功能
-        if (learningMode.isActive()) {
-            // 学习模式下，只执行动画和电池保护，忽略其他按键
-            executePattern();
-            handleBattery();
-            break;
-        }
-        
-            // 2. 根据按键1事件改变状态
+        // 电压校准期间允许使用所有功能（换主题/模式、BLE、电量显示、关机等），仅不允许再次启动校准
+        // 2. 根据按键1事件改变状态
         if (btnEvent == EV_DOUBLE_CLICK1)
         {
             // 按键1双击：开启小程序连接窗口（默认60秒），到期自动关闭BLE省电

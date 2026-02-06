@@ -30,7 +30,7 @@ private:
     
     // 自动校准相关
     unsigned long lastAutoCalibrationTime;  // 上次自动校准时间
-    unsigned long autoCalibrationInterval;  // 自动校准间隔（毫秒），默认60秒，可修改
+    unsigned long autoCalibrationInterval;  // 自动校准间隔（毫秒），默认24小时，可修改
     
 public:
     LearningMode();
