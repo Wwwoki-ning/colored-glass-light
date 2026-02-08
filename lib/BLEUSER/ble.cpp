@@ -143,7 +143,8 @@ void setupBluetooth() {
 
     // 生成设备SN（从MAC地址）
     deviceSN = generateDeviceSN();
-    deviceName = "WS2812智能灯带-" + deviceSN;
+    // 开源版：使用 WS2812-LED- 前缀，不与私有小程序（识别 WS2812智能灯带）匹配
+    deviceName = "WS2812-LED-" + deviceSN;
     
     Serial.printf("[BLE] 设备SN: %s\n", deviceSN.c_str());
     Serial.printf("[BLE] 设备名称: %s\n", deviceName.c_str());
