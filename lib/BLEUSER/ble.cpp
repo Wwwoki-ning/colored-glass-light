@@ -501,11 +501,13 @@ void handleBluetoothCommand() {
             }
             break;
             
-        case 'B': // 设置亮度 Brightness
+        case 'B': // 设置亮度 Brightness（最大 230，便于验证/省电）
             {
                 int value = valueStr.toInt();
                 if(value >= 0 && value <= 255) {
-                    FastLED.setBrightness(value);
+                    const int MAX_BRIGHTNESS = 230;
+                    if(value > MAX_BRIGHTNESS) value = MAX_BRIGHTNESS;
+                    FastLED.setBrightness((uint8_t)value);
                     Serial.printf("[BLE] 设置亮度: %d\n", value);
                     char response[32];
                     snprintf(response, sizeof(response), "OK:B:%d", value);
