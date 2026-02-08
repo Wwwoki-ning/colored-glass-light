@@ -270,7 +270,7 @@ void bluetoothStartPairingWindow(uint32_t windowMs) {
     }
 
     if (!s_bleEnabled) {
-        // 仅首次或上电后第一次开广播时 init；断开后再次开广播不再 init，避免 deinit→init 卡死
+        // 仅首次开广播时 init；断开后不再 init，避免 deinit→init 卡死
         delay(80);
         esp_task_wdt_reset();
         esp_task_wdt_delete(NULL);
@@ -303,8 +303,7 @@ void bluetoothStop() {
     s_pairingWindowEndMs = 0;
     s_disableRequested = false;
 
-    // 不断开 BLE 栈：deinit 后再次 init 会卡死，无法二次连接。只停广播，再次双击时仅 startAdvertising 即可。
-    // 代价：断开后电流仍约 0.3（BLE 控制器未关），若需省电可关机后再开。
+    // 不断开 BLE 栈：deinit 后再次 init 会卡死，无法二次连接。只停广播，电流断开后约 0.3。
     Serial.println("[BLE] 已停止广播（再次双击可重新开启连接窗口）");
 }
 
